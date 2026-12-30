@@ -1,16 +1,30 @@
-count cap 13 (every output assumed taproot size): prize 6.50% of the block, a 0.1% miner is paid every 451 days whatever scripts are in use
+count cap 13 (every output assumed taproot size), prize 6.50% of the block, a 0.1% miner averages 451 days between payouts
 
 byte budget 559 bytes: mean days between payouts for a 0.1% miner, by its own script type
-  script mix                                            rule exact winners  P2WPKH  taproot  max bytes used paid/fair
-  everyone on P2WPKH                                per-byte     4    14.0     290      402             558     1.000
-  everyone on P2WPKH                             equal-prize     4    14.0     290      290             558     1.000
-  top 10 on 43-byte multisig, rest P2WPKH           per-byte     3    12.0     343      476             549     1.000
-  top 10 on 43-byte multisig, rest P2WPKH        equal-prize     4    11.0     369      369             549     0.999
-  30% of miners on taproot, rest P2WPKH             per-byte     4    11.0     333      462             537     0.999
-  30% of miners on taproot, rest P2WPKH          equal-prize     4    11.0     369      369             537     0.999
-  60% P2WPKH, 15% P2SH, 10% P2PKH, 15% taproot      per-byte     4    12.0     320      444             525     0.995
-  60% P2WPKH, 15% P2SH, 10% P2PKH, 15% taproot   equal-prize     4    12.0     338      338             525     1.000
-  everyone on taproot                               per-byte     4     9.0     325      451             559     1.000
-  everyone on taproot                            equal-prize     4     9.0     451      451             559     1.000
-  'paid/fair' is for tail miners on 43-byte scripts where there are any (1.000 = unbiased);
-  20,000 simulated blocks per row; the run aborts if any block uses more than the budget.
+  script mix                                            rule exact raffled  total  P2WPKH  taproot  max bytes used paid/fair
+  everyone on P2WPKH                                per-byte     4      14     18     290      421             558     1.000
+  everyone on P2WPKH                             equal-prize     4      14     18     290      313             558     1.000
+  top 10 on 43-byte multisig, rest P2WPKH           per-byte     3      12     15     343      472             549     1.000
+  top 10 on 43-byte multisig, rest P2WPKH        equal-prize     4      11     15     369      369             549     1.000
+  30% of miners on taproot, rest P2WPKH             per-byte     4      11     15     334      462             537     0.999
+  30% of miners on taproot, rest P2WPKH          equal-prize     4      11     15     369      369             537     0.999
+  60% P2WPKH, 15% P2SH, 10% P2PKH, 15% taproot      per-byte     4      13     17     296      408             556     1.005
+  60% P2WPKH, 15% P2SH, 10% P2PKH, 15% taproot   equal-prize     4      13     17     313      313             559     1.000
+  everyone on taproot                               per-byte     4       9     13     336      451             559     1.000
+  everyone on taproot                            equal-prize     4       9     13     451      451             559     1.000
+  'paid/fair' compares sample payouts with work for 43-byte tail miners or the full tail if none.
+  20,000 simulated blocks per row. The run checks the byte limit, payout sum and recipient count on every draw.
+
+Sum of per-miner variances per block, reduction vs cap 13, and chance of no S19 payout in 365 days by script
+  script mix                                            rule   variance   reduction   P2WPKH  taproot
+  count cap 13, any mix                          equal-prize   0.032514          0%    92.6%    92.6%
+  everyone on P2WPKH                                per-byte   0.018946         42%    88.7%    92.1%
+  everyone on P2WPKH                             equal-prize   0.018946         42%    88.7%    89.5%
+  top 10 on 43-byte multisig, rest P2WPKH           per-byte   0.026282         19%    90.4%    92.9%
+  top 10 on 43-byte multisig, rest P2WPKH        equal-prize   0.025607         21%    91.0%    91.0%
+  30% of miners on taproot, rest P2WPKH             per-byte   0.026366         19%    90.1%    92.8%
+  30% of miners on taproot, rest P2WPKH          equal-prize   0.025607         21%    91.0%    91.0%
+  60% P2WPKH, 15% P2SH, 10% P2PKH, 15% taproot      per-byte   0.021152         35%    88.9%    91.8%
+  60% P2WPKH, 15% P2SH, 10% P2PKH, 15% taproot   equal-prize   0.020824         36%    89.5%    89.5%
+  everyone on taproot                               per-byte   0.032514          0%    90.2%    92.6%
+  everyone on taproot                            equal-prize   0.032514          0%    92.6%    92.6%

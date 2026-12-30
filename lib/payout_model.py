@@ -619,56 +619,95 @@ def plant_interval(rng, honest_hr, a, K, W, optimise, n_addr):
 
 
 # ---- byte-budget rule -----------------------------------------------------
-def byte_rule(w, s, B, per_byte=True):
-    """-> (exact mask, p inclusion prob, prize share of reward when paid)."""
-    n = len(w)
-    key = w / s if per_byte else w            # what is compared to the threshold
-    order = np.argsort(-key, kind="stable")
-    exact = np.zeros(n, bool)
-    if s.sum() <= B:                          # everyone fits
-        return np.ones(n, bool), np.ones(n), w.copy()
-    rest_b = float(B)
-    i = 0
-    while True:
-        tail = order[i:]
-        wt, st = w[tail], s[tail]
-        spread = st.max() - st.min()
-        # expected bytes per winner: sum(p*s)/sum(p), p proportional to key
-        per_win = (wt.sum() / (wt / st).sum()) if per_byte \
-            else ((wt * st).sum() / wt.sum())
-        M = int((rest_b - spread) / per_win + 1e-9)   # integers in real code
-        thr = key[tail].sum() / M if M > 0 else np.inf
-        nxt = order[i]
-        # can the next miner be paid exactly and still leave one raffle slot?
-        after = order[i + 1:]
-        room = rest_b - s[nxt] - (s[after].max() - s[after].min()) >= s[after].max()
-        if key[nxt] > thr and room:
-            exact[nxt] = True
-            rest_b -= s[nxt]
-            i += 1
-        else:
+def _byte_slots(scores, sizes, order, k):
+    """Exact head, interval lengths and worst case bytes for k recipients."""
+    # Use the same adaptive split as the count rule, on work or work/byte.
+    exact = np.zeros(len(scores), bool)
+    left = sum(scores)
+    slots = k
+    for i in order:
+        if slots * scores[i] < left:
             break
-    p = np.ones(n)
-    prize = w.copy()
-    t = ~exact
-    p[t] = np.minimum(1.0, key[t] / thr)
-    prize[t] = w[t] / p[t]
-    return exact, p, prize
+        exact[i] = True
+        left -= scores[i]
+        slots -= 1
+        if not slots:
+            break
+
+    # In size-descending order the sample can hit any prefix at most
+    # ceil(total interval length) times. Offset zero achieves all those
+    # ceilings together. Only the boundaries between sizes matter.
+    lengths = [1 if fixed else slots * x / left for x, fixed in zip(scores, exact)]
+    by_size = {}
+    for size, length in zip(sizes, lengths):
+        by_size[size] = by_size.get(size, 0) + length
+    total = used = count = 0
+    for size in sorted(by_size, reverse=True):
+        total += by_size[size]
+        hits = math.ceil(total)
+        used += (hits - count) * size
+        count = hits
+    return exact, np.asarray(lengths, float), used
+
+
+def byte_rule(w, s, B, per_byte=True):
+    """Largest safe systematic draw for this budget and weighting rule.
+
+    Return the exact mask, base interval lengths and relative prizes. In the
+    per-byte case the draw changes the offset law, so lengths need not equal
+    final inclusion probabilities.
+    """
+    from fractions import Fraction
+    if not len(w) or len(w) != len(s) or not np.all(np.isfinite(w) & (w > 0)):
+        raise ValueError("expected positive weights and one size per miner")
+    if not np.all(np.isfinite(s) & (s > 0) & (s == np.floor(s))) or B < max(s):
+        raise ValueError("every output must fit the byte budget")
+    sizes = list(map(int, s))
+    if sum(sizes) <= B:
+        return np.ones(len(w), bool), np.ones(len(w)), w.copy()
+
+    # An integer prefix must stay an integer when taking its ceiling.
+    scores = [Fraction(x) / (size if per_byte else 1)
+              for x, size in zip(w.tolist(), sizes)]
+    order = sorted(range(len(w)), key=scores.__getitem__, reverse=True)
+    # Each interval grows with k until it reaches one. Every prefix count,
+    # and hence the maximum byte cost, is non-decreasing.
+    lo, hi = 1, min(len(w) - 1, int(B) // min(sizes))
+    while lo < hi:
+        k = (lo + hi + 1) // 2
+        if _byte_slots(scores, sizes, order, k)[2] <= B:
+            lo = k
+        else:
+            hi = k - 1
+    exact, lengths, _ = _byte_slots(scores, sizes, order, lo)
+    return exact, lengths, w / lengths
 
 
 def byte_draw(w, s, exact, p, prize, blocks, rng):
-    """Monte Carlo of the systematic draw; returns payouts and bytes used."""
-    tail = np.where(~exact)[0]
-    keys = s[tail][None, :] * 10.0 + rng.random((blocks, len(tail)))
-    perm = np.argsort(keys, axis=1)           # by size, then salted order
-    cum = np.cumsum(p[tail][perm], axis=1)
-    u = rng.random((blocks, 1))
-    hi = np.floor(cum - u)
-    lo = np.concatenate([np.full((blocks, 1), -1.0), hi[:, :-1]], axis=1)
-    hits = np.empty_like(hi)
-    np.put_along_axis(hits, perm, hi - lo, axis=1)
-    pay = np.zeros((blocks, len(w)))
+    """Select a point by work, then share the tail among the selected intervals."""
+    tail = np.flatnonzero(~exact)
+    if not len(tail):
+        return np.tile(w, (blocks, 1)), np.full(blocks, s.sum())
+    keys = rng.random((blocks, len(tail))) - s[tail]
+    slots = round(p[tail].sum())
+
+    # Pick a point uniformly in work, map to the intervals, and use its
+    # fractional part. Each hit contributes density w_i / p_i = prize_i.
+    # This cancels the sum we divide by below. The map has constant slope
+    # within each size, so it is independent of the tie shuffle.
+    order = tail[np.argsort(s[tail])[::-1]]
+    work = np.r_[0, np.cumsum(w[order])]
+    tickets = np.r_[0, np.cumsum(p[order])]
+    total = w[tail].sum()
+    u = np.interp(rng.random(blocks) * work[-1], work, tickets) % 1
+    # An integer prefix can drift by more than sys_hits' fixed guard
+    # after hundreds of additions. Bound that roundoff in slot units.
+    eps = np.finfo(float).eps * len(tail) * slots
+    u = np.clip(u, eps, 1 - eps)
+    hits = sys_hits(p[tail], slots, blocks, rng, keys=keys, u01=u)
+    pay = np.empty((blocks, len(w)))
     pay[:, exact] = w[exact]
-    pay[:, tail] = hits * prize[tail]
-    used = s[exact].sum() + (hits * s[tail]).sum(1)
+    weighted = hits * prize[tail]
+    pay[:, tail] = total * weighted / weighted.sum(axis=1, keepdims=True)
+    used = s[exact].sum() + hits @ s[tail]
     return pay, used
